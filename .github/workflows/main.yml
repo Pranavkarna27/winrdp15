@@ -1,56 +1,120 @@
-name: High-Speed Windows RDP (Azure VM via Tailscale)
+name: Auto Shortlink Runner (Zero RDP)
 
 on:
   workflow_dispatch:
     inputs:
-      tailscale_key:
-        description: 'Enter your Tailscale Auth Key (tskey-auth-...)'
+      target_url:
+        description: 'Target shortlink URL'
         required: true
-        default: ''
+        default: 'https://ouo.io/NZ4YtgR'
 
 jobs:
-  build:
+  run-browser:
     runs-on: windows-latest
-    timeout-minutes: 360
-
+    timeout-minutes: 10
     steps:
-      - name: Enable Windows Remote Desktop (RDP) & Configure User
-        run: |
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
-          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 0
-          net user runneradmin "Password123!"
-          net localgroup "Remote Desktop Users" runneradmin /add 2>&1 | Out-Null
-          $LASTEXITCODE = 0
+      - name: Check VM Public IP
+        run: curl.exe -s https://api.ipify.org
 
-      - name: Install & Connect Tailscale
+      - name: Install DrissionPage
+        run: pip install DrissionPage
+
+      - name: Run Human-Like Chrome Automation
         env:
-          TS_AUTHKEY: ${{ github.event.inputs.tailscale_key }}
+          TARGET_URL: ${{ github.event.inputs.target_url }}
         run: |
-          Write-Output "::add-mask::$env:TS_AUTHKEY"
-          Invoke-WebRequest -Uri "https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe" -OutFile "tailscale-setup.exe"
-          Start-Process -FilePath "tailscale-setup.exe" -ArgumentList "/quiet" -Wait
-          Start-Sleep -Seconds 5
-          $tailscaleExe = "C:\Program Files\Tailscale\tailscale.exe"
-          & $tailscaleExe up --authkey="$env:TS_AUTHKEY" --accept-routes
-          Start-Sleep -Seconds 3
-          $ip = (& $tailscaleExe ip -4)
+          python -c "
+          import os, time, random
+          from DrissionPage import ChromiumPage, ChromiumOptions
 
-          Write-Host "==================================================" -ForegroundColor Cyan
-          Write-Host "WINDOWS SERVER RDP IS READY!" -ForegroundColor Green
-          Write-Host "==================================================" -ForegroundColor Cyan
-          Write-Host "RDP IP Address : $ip" -ForegroundColor Yellow
-          Write-Host "Username       : runneradmin" -ForegroundColor White
-          Write-Host "Password       : Password123!" -ForegroundColor White
-          Write-Host "Duration       : 6 Hours (Max Limit)" -ForegroundColor Magenta
-          Write-Host "==================================================" -ForegroundColor Cyan
+          url = os.environ['TARGET_URL']
+          co = ChromiumOptions()
+          co.set_argument('--start-maximized')
+          co.set_argument('--disable-popup-blocking')
+          co.set_argument('--disable-notifications')
+          page = ChromiumPage(co)
 
-      - name: Keep-Alive Runner (Up to 6 Hours Active)
-        run: |
-          $totalMinutes = 350
-          for ($i = 1; $i -le $totalMinutes; $i++) {
-              Start-Sleep -Seconds 60
-              if ($i % 10 -eq 0) {
-                  Write-Host "Windows RDP Active: $i / $totalMinutes minutes"
-              }
-          }
+          print(f'[*] Opening {url}...')
+          page.get(url)
+          main_tab = page.tab_id
+          start = time.time()
+
+          while time.time() - start < 150:
+              # 1. Handle ad tabs / popup windows (let them redirect & load 5-8s so ouo counts them)
+              if len(page.tab_ids) > 1:
+                  for tid in list(page.tab_ids):
+                      if tid != main_tab:
+                          try:
+                              ad_tab = page.get_tab(tid)
+                              ad_url = (ad_tab.url or '').lower()
+                              if 'youtube.com' in ad_url or 'youtu.be' in ad_url:
+                                  print(f'[+] Destination opened in new tab: {ad_tab.url}')
+                                  time.sleep(random.uniform(4.0, 6.0))
+                                  page.quit()
+                                  raise SystemExit(0)
+                              wait_s = random.uniform(5.0, 8.0)
+                              print(f'[*] Ad tab/popup opened ({ad_url[:45]}...) — letting it load {wait_s:.1f}s...')
+                              time.sleep(wait_s)
+                              ad_tab.close()
+                              print('[*] Closed ad tab.')
+                          except SystemExit:
+                              raise
+                          except Exception:
+                              pass
+                  page.activate_tab(main_tab)
+                  time.sleep(random.uniform(1.0, 2.0))
+
+              # 2. Check if final YouTube destination is reached on main tab
+              cur_url = (page.url or '').lower()
+              if 'youtube.com' in cur_url or 'youtu.be' in cur_url:
+                  print(f'[+] Final YouTube destination reached: {page.url}')
+                  time.sleep(random.uniform(4.0, 6.0))
+                  break
+
+              # 3. Handle Cloudflare Turnstile if present
+              try:
+                  cf_iframe = page.get_frame('@src^https://challenges.cloudflare.com', timeout=1)
+                  if cf_iframe:
+                      cb = cf_iframe.ele('tag:input', timeout=1) or cf_iframe.ele('.cb-lb', timeout=1)
+                      if cb:
+                          print('[+] Clicking Cloudflare Turnstile...')
+                          time.sleep(random.uniform(1.0, 2.0))
+                          cb.click()
+                          time.sleep(random.uniform(4.5, 6.5))
+                          continue
+              except Exception:
+                  pass
+
+              # 4. Step 1: Click 'I\'M A HUMAN' once page ads finish loading
+              if '/go/' not in cur_url:
+                  human_btn = page.ele('#btn-main', timeout=1) or page.ele('text:I\'M A HUMAN', timeout=1)
+                  if human_btn and human_btn.states.is_displayed:
+                      # Wait briefly for ads above the button to finish loading and button to enable
+                      time.sleep(random.uniform(2.5, 4.0))
+                      print('[+] Clicking I\'M A HUMAN...')
+                      human_btn.click()
+                      time.sleep(random.uniform(3.0, 4.5))
+                      continue
+
+              # 5. Step 2 (/go/ page): Wait for 0 Seconds countdown, then click 'GET LINK'
+              if '/go/' in cur_url:
+                  # Check if countdown is still above 0
+                  page_text = (page.html or '')
+                  if '>3<' in page_text or '>2<' in page_text or '>1<' in page_text:
+                      print('[*] Waiting for 3-second countdown...')
+                      time.sleep(1.5)
+                      continue
+
+                  get_btn = page.ele('#btn-main', timeout=1) or page.ele('text:GET LINK', timeout=1)
+                  if get_btn and get_btn.states.is_displayed:
+                      print('[+] Countdown done — clicking GET LINK...')
+                      time.sleep(random.uniform(1.0, 2.0))
+                      get_btn.click()
+                      time.sleep(random.uniform(3.0, 4.5))
+                      continue
+
+              time.sleep(2)
+
+          page.quit()
+          print('[+] Done. VM shutting down.')
+          "
