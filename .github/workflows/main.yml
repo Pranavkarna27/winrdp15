@@ -16,16 +16,57 @@ jobs:
       - name: Check VM Public IP
         run: curl.exe -s https://api.ipify.org
 
-      - name: Install DrissionPage
-        run: pip install DrissionPage
+      - name: Install Dependencies
+        run: pip install DrissionPage pyautogui
 
       - name: Run Human-Like Chrome Automation
         env:
           TARGET_URL: ${{ github.event.inputs.target_url }}
         run: |
           @'
-          import os, time, random
+          import os, time, random, ctypes
+          import pyautogui
           from DrissionPage import ChromiumPage, ChromiumOptions
+
+          try:
+              ctypes.windll.shcore.SetProcessDpiAwareness(2)
+          except Exception:
+              pass
+          pyautogui.FAILSAFE = False
+
+          def click_cf_os(page):
+              """Finds the normal HTML text above the Turnstile widget and performs a real OS click on the checkbox."""
+              # Method 1: Anchor to the paragraph directly above the checkbox (never inside Shadow DOM)
+              anchor = (
+                  page.ele('text:This website uses a security service', timeout=1)
+                  or page.ele('text:Performing security verification', timeout=1)
+              )
+              if anchor:
+                  ax, ay = anchor.rect.screen_location
+                  aw, ah = anchor.rect.size
+                  if ah > 0:
+                      # Checkbox sits ~22px from the left edge and ~62px below the paragraph
+                      target_x = int(ax + 22 + random.randint(-3, 3))
+                      target_y = int(ay + ah + 62 + random.randint(-3, 3))
+                      print(f'[+] Moving real mouse to CF checkbox ({target_x}, {target_y})...', flush=True)
+                      pyautogui.moveTo(target_x - random.randint(40, 90), target_y + random.randint(-30, 30), duration=0.3)
+                      pyautogui.moveTo(target_x, target_y, duration=random.uniform(0.4, 0.7))
+                      time.sleep(random.uniform(0.1, 0.25))
+                      pyautogui.click()
+                      return True
+
+              # Method 2: Fallback to any visible Turnstile iframe/container
+              for sel in ('css:iframe[src*="challenges.cloudflare.com"]', 'css:div.cf-turnstile'):
+                  el = page.ele(sel, timeout=0.5)
+                  if el and el.rect.size[0] > 0 and el.rect.size[1] > 0:
+                      ex, ey = el.rect.screen_location
+                      target_x = int(ex + 28)
+                      target_y = int(ey + 32)
+                      print(f'[+] Fallback OS click on CF widget ({target_x}, {target_y})...', flush=True)
+                      pyautogui.moveTo(target_x, target_y, duration=0.5)
+                      pyautogui.click()
+                      return True
+              return False
 
           url = os.environ['TARGET_URL']
           co = ChromiumOptions()
@@ -69,7 +110,6 @@ jobs:
                   cur_url = (page.url or '').lower()
                   cur_title = (page.title or '').strip()
 
-                  # Print live status every 8 seconds
                   if time.time() - last_log >= 8:
                       print(f'[*] Live -> Title: "{cur_title}" | URL: {cur_url}', flush=True)
                       last_log = time.time()
@@ -80,17 +120,13 @@ jobs:
                       time.sleep(random.uniform(4.0, 6.0))
                       break
 
-                  # 3. Handle Cloudflare Turnstile
-                  if 'just a moment' in cur_title.lower() or page.ele('css:div.cf-turnstile', timeout=0.5):
-                      print('[+] Cloudflare detected — attempting click...', flush=True)
-                      try:
-                          cf_box = page.ele('css:div.cf-turnstile', timeout=1) or page.ele('@src^https://challenges.cloudflare.com', timeout=1)
-                          if cf_box:
-                              cf_box.click()
-                              time.sleep(random.uniform(4.5, 6.5))
-                              continue
-                      except Exception as e:
-                          print(f'[!] CF click error: {e}', flush=True)
+                  # 3. Handle Cloudflare Turnstile with real OS click
+                  if 'just a moment' in cur_title.lower() or page.ele('text:Performing security verification', timeout=0.5):
+                      if click_cf_os(page):
+                          time.sleep(random.uniform(6.0, 8.0))
+                      else:
+                          time.sleep(3.0)
+                      continue
 
                   # 4. Step 1: Click I'M A HUMAN
                   if '/go/' not in cur_url:
