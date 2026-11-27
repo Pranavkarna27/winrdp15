@@ -11,7 +11,7 @@ on:
 jobs:
   run-browser:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
       - name: Check VM Public IP
         run: curl.exe -s https://api.ipify.org
@@ -23,7 +23,7 @@ jobs:
         env:
           TARGET_URL: ${{ github.event.inputs.target_url }}
         run: |
-          python -c "
+          python -u -c "
           import os, time, random
           from DrissionPage import ChromiumPage, ChromiumOptions
 
@@ -32,89 +32,110 @@ jobs:
           co.set_argument('--start-maximized')
           co.set_argument('--disable-popup-blocking')
           co.set_argument('--disable-notifications')
+          co.set_argument('--no-first-run')
+          co.set_argument('--no-default-browser-check')
           page = ChromiumPage(co)
 
-          print(f'[*] Opening {url}...')
+          print(f'[*] Opening {url}...', flush=True)
           page.get(url)
           main_tab = page.tab_id
           start = time.time()
+          last_log = 0
 
-          while time.time() - start < 150:
-              # 1. Handle ad tabs / popup windows (let them redirect & load 5-8s so ouo counts them)
-              if len(page.tab_ids) > 1:
-                  for tid in list(page.tab_ids):
-                      if tid != main_tab:
-                          try:
-                              ad_tab = page.get_tab(tid)
-                              ad_url = (ad_tab.url or '').lower()
-                              if 'youtube.com' in ad_url or 'youtu.be' in ad_url:
-                                  print(f'[+] Destination opened in new tab: {ad_tab.url}')
-                                  time.sleep(random.uniform(4.0, 6.0))
-                                  page.quit()
-                                  raise SystemExit(0)
-                              wait_s = random.uniform(5.0, 8.0)
-                              print(f'[*] Ad tab/popup opened ({ad_url[:45]}...) — letting it load {wait_s:.1f}s...')
-                              time.sleep(wait_s)
-                              ad_tab.close()
-                              print('[*] Closed ad tab.')
-                          except SystemExit:
-                              raise
-                          except Exception:
-                              pass
-                  page.activate_tab(main_tab)
-                  time.sleep(random.uniform(1.0, 2.0))
-
-              # 2. Check if final YouTube destination is reached on main tab
-              cur_url = (page.url or '').lower()
-              if 'youtube.com' in cur_url or 'youtu.be' in cur_url:
-                  print(f'[+] Final YouTube destination reached: {page.url}')
-                  time.sleep(random.uniform(4.0, 6.0))
-                  break
-
-              # 3. Handle Cloudflare Turnstile if present
-              try:
-                  cf_iframe = page.get_frame('@src^https://challenges.cloudflare.com', timeout=1)
-                  if cf_iframe:
-                      cb = cf_iframe.ele('tag:input', timeout=1) or cf_iframe.ele('.cb-lb', timeout=1)
-                      if cb:
-                          print('[+] Clicking Cloudflare Turnstile...')
-                          time.sleep(random.uniform(1.0, 2.0))
-                          cb.click()
-                          time.sleep(random.uniform(4.5, 6.5))
-                          continue
-              except Exception:
-                  pass
-
-              # 4. Step 1: Click 'I\'M A HUMAN' once page ads finish loading
-              if '/go/' not in cur_url:
-                  human_btn = page.ele('#btn-main', timeout=1) or page.ele('text:I\'M A HUMAN', timeout=1)
-                  if human_btn and human_btn.states.is_displayed:
-                      # Wait briefly for ads above the button to finish loading and button to enable
-                      time.sleep(random.uniform(2.5, 4.0))
-                      print('[+] Clicking I\'M A HUMAN...')
-                      human_btn.click()
-                      time.sleep(random.uniform(3.0, 4.5))
-                      continue
-
-              # 5. Step 2 (/go/ page): Wait for 0 Seconds countdown, then click 'GET LINK'
-              if '/go/' in cur_url:
-                  # Check if countdown is still above 0
-                  page_text = (page.html or '')
-                  if '>3<' in page_text or '>2<' in page_text or '>1<' in page_text:
-                      print('[*] Waiting for 3-second countdown...')
+          try:
+              while time.time() - start < 90:
+                  # 1. Handle ad tabs / popup windows
+                  if len(page.tab_ids) > 1:
+                      for tid in list(page.tab_ids):
+                          if tid != main_tab:
+                              try:
+                                  ad_tab = page.get_tab(tid)
+                                  ad_url = (ad_tab.url or '').lower()
+                                  if 'youtube.com' in ad_url or 'youtu.be' in ad_url:
+                                      print(f'[+] Destination opened in new tab: {ad_tab.url}', flush=True)
+                                      time.sleep(random.uniform(4.0, 6.0))
+                                      raise SystemExit(0)
+                                  wait_s = random.uniform(5.0, 7.0)
+                                  print(f'[*] Ad tab ({ad_url[:40]}...) — waiting {wait_s:.1f}s...', flush=True)
+                                  time.sleep(wait_s)
+                                  ad_tab.close()
+                              except SystemExit:
+                                  raise
+                              except Exception:
+                                  pass
+                      page.activate_tab(main_tab)
                       time.sleep(1.5)
-                      continue
 
-                  get_btn = page.ele('#btn-main', timeout=1) or page.ele('text:GET LINK', timeout=1)
-                  if get_btn and get_btn.states.is_displayed:
-                      print('[+] Countdown done — clicking GET LINK...')
-                      time.sleep(random.uniform(1.0, 2.0))
-                      get_btn.click()
-                      time.sleep(random.uniform(3.0, 4.5))
-                      continue
+                  cur_url = (page.url or '').lower()
+                  cur_title = (page.title or '').strip()
 
-              time.sleep(2)
+                  # Print live status every 8 seconds so we see what Chrome is looking at
+                  if time.time() - last_log >= 8:
+                      print(f'[*] Live -> Title: \"{cur_title}\" | URL: {cur_url}', flush=True)
+                      last_log = time.time()
 
-          page.quit()
-          print('[+] Done. VM shutting down.')
+                  # 2. Check if YouTube destination is reached
+                  if 'youtube.com' in cur_url or 'youtu.be' in cur_url:
+                      print(f'[+] Final YouTube destination reached: {page.url}', flush=True)
+                      time.sleep(random.uniform(4.0, 6.0))
+                      break
+
+                  # 3. Handle Cloudflare Turnstile (Shadow DOM + iframe fallback)
+                  if 'just a moment' in cur_title.lower() or page.ele('css:div.cf-turnstile', timeout=0.5):
+                      print('[+] Cloudflare detected — attempting click...', flush=True)
+                      try:
+                          cf_box = page.ele('css:div.cf-turnstile', timeout=1) or page.ele('@src^https://challenges.cloudflare.com', timeout=1)
+                          if cf_box:
+                              cf_box.click()
+                              time.sleep(random.uniform(4.5, 6.5))
+                              continue
+                      except Exception as e:
+                          print(f'[!] CF click error: {e}', flush=True)
+
+                  # 4. Step 1: Click I'M A HUMAN
+                  if '/go/' not in cur_url:
+                      human_btn = (
+                          page.ele('#btn-main', timeout=0.5)
+                          or page.ele('tag:button@@text():HUMAN', timeout=0.5)
+                          or page.ele('text:I\'M A HUMAN', timeout=0.5)
+                      )
+                      if human_btn and human_btn.states.is_displayed:
+                          time.sleep(random.uniform(2.0, 3.5))
+                          print('[+] Clicking I\'M A HUMAN...', flush=True)
+                          human_btn.click()
+                          time.sleep(random.uniform(3.0, 4.5))
+                          continue
+
+                  # 5. Step 2 (/go/ page): Wait for countdown, then click GET LINK
+                  if '/go/' in cur_url:
+                      page_html = page.html or ''
+                      if '>3<' in page_html or '>2<' in page_html or '>1<' in page_html:
+                          print('[*] Waiting for countdown...', flush=True)
+                          time.sleep(1.5)
+                          continue
+
+                      get_btn = (
+                          page.ele('#btn-main', timeout=0.5)
+                          or page.ele('tag:button@@text():GET LINK', timeout=0.5)
+                          or page.ele('text:GET LINK', timeout=0.5)
+                      )
+                      if get_btn and get_btn.states.is_displayed:
+                          print('[+] Clicking GET LINK...', flush=True)
+                          time.sleep(random.uniform(1.0, 2.0))
+                          get_btn.click()
+                          time.sleep(random.uniform(3.0, 4.5))
+                          continue
+
+                  time.sleep(2)
+          finally:
+              page.get_screenshot(path='debug_screenshot.png')
+              page.quit()
+              print('[+] Saved debug_screenshot.png and shut down.', flush=True)
           "
+
+      - name: Upload Debug Screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chrome-debug-screenshot
+          path: debug_screenshot.png
