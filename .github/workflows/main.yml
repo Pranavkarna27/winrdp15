@@ -23,7 +23,7 @@ jobs:
         env:
           TARGET_URL: ${{ github.event.inputs.target_url }}
         run: |
-          python -u -c "
+          @'
           import os, time, random
           from DrissionPage import ChromiumPage, ChromiumOptions
 
@@ -69,9 +69,9 @@ jobs:
                   cur_url = (page.url or '').lower()
                   cur_title = (page.title or '').strip()
 
-                  # Print live status every 8 seconds so we see what Chrome is looking at
+                  # Print live status every 8 seconds
                   if time.time() - last_log >= 8:
-                      print(f'[*] Live -> Title: \"{cur_title}\" | URL: {cur_url}', flush=True)
+                      print(f'[*] Live -> Title: "{cur_title}" | URL: {cur_url}', flush=True)
                       last_log = time.time()
 
                   # 2. Check if YouTube destination is reached
@@ -80,7 +80,7 @@ jobs:
                       time.sleep(random.uniform(4.0, 6.0))
                       break
 
-                  # 3. Handle Cloudflare Turnstile (Shadow DOM + iframe fallback)
+                  # 3. Handle Cloudflare Turnstile
                   if 'just a moment' in cur_title.lower() or page.ele('css:div.cf-turnstile', timeout=0.5):
                       print('[+] Cloudflare detected — attempting click...', flush=True)
                       try:
@@ -97,11 +97,11 @@ jobs:
                       human_btn = (
                           page.ele('#btn-main', timeout=0.5)
                           or page.ele('tag:button@@text():HUMAN', timeout=0.5)
-                          or page.ele('text:I\'M A HUMAN', timeout=0.5)
+                          or page.ele("text:I'M A HUMAN", timeout=0.5)
                       )
                       if human_btn and human_btn.states.is_displayed:
                           time.sleep(random.uniform(2.0, 3.5))
-                          print('[+] Clicking I\'M A HUMAN...', flush=True)
+                          print("[+] Clicking I'M A HUMAN...", flush=True)
                           human_btn.click()
                           time.sleep(random.uniform(3.0, 4.5))
                           continue
@@ -131,7 +131,8 @@ jobs:
               page.get_screenshot(path='debug_screenshot.png')
               page.quit()
               print('[+] Saved debug_screenshot.png and shut down.', flush=True)
-          "
+          '@ | Set-Content -Path bot.py -Encoding UTF8
+          python -u bot.py
 
       - name: Upload Debug Screenshot
         if: always()
