@@ -36,7 +36,6 @@ jobs:
 
           def click_cf_os(page):
               """Finds the normal HTML text above the Turnstile widget and performs a real OS click on the checkbox."""
-              # Method 1: Anchor to the paragraph directly above the checkbox (never inside Shadow DOM)
               anchor = (
                   page.ele('text:This website uses a security service', timeout=1)
                   or page.ele('text:Performing security verification', timeout=1)
@@ -45,7 +44,6 @@ jobs:
                   ax, ay = anchor.rect.screen_location
                   aw, ah = anchor.rect.size
                   if ah > 0:
-                      # Checkbox sits ~22px from the left edge and ~62px below the paragraph
                       target_x = int(ax + 22 + random.randint(-3, 3))
                       target_y = int(ay + ah + 62 + random.randint(-3, 3))
                       print(f'[+] Moving real mouse to CF checkbox ({target_x}, {target_y})...', flush=True)
@@ -55,7 +53,6 @@ jobs:
                       pyautogui.click()
                       return True
 
-              # Method 2: Fallback to any visible Turnstile iframe/container
               for sel in ('css:iframe[src*="challenges.cloudflare.com"]', 'css:div.cf-turnstile'):
                   el = page.ele(sel, timeout=0.5)
                   if el and el.rect.size[0] > 0 and el.rect.size[1] > 0:
@@ -164,15 +161,7 @@ jobs:
 
                   time.sleep(2)
           finally:
-              page.get_screenshot(path='debug_screenshot.png')
               page.quit()
-              print('[+] Saved debug_screenshot.png and shut down.', flush=True)
+              print('[+] Done. VM shutting down.', flush=True)
           '@ | Set-Content -Path bot.py -Encoding UTF8
           python -u bot.py
-
-      - name: Upload Debug Screenshot
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: chrome-debug-screenshot
-          path: debug_screenshot.png
